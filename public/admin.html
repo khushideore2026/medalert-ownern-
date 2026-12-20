@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MedAlert Owner</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#1f6feb"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--tx:#1b2333;--mut:#6b7488;--pri:#1f6feb;--ok:#1a9d5a;--bad:#d64545;--bd:#e3e7ef}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1420;--card:#182030;--tx:#e8ecf5;--mut:#98a2b8;--bd:#2a3550}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:var(--pri);color:#fff}
+header h1{font-size:18px;margin:0}button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:8px 14px;background:var(--pri);color:#fff}
+button.ghost{background:transparent;border:1px solid #fff}button.red{background:var(--bad)}
+main{max-width:1100px;margin:auto;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.kpi b{display:block;font-size:28px}.kpi span{color:var(--mut);font-size:13px}
+h2{font-size:16px;margin:22px 0 8px}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}th{color:var(--mut);font-weight:600}
+tr.row{cursor:pointer}tr.row:hover{background:rgba(31,111,235,.08)}
+#login{max-width:340px;margin:12vh auto;text-align:center}input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);margin:10px 0;font:inherit}
+.pill{padding:2px 8px;border-radius:99px;font-size:12px;background:rgba(31,111,235,.15)}
+#detail{position:fixed;inset:0 0 0 auto;width:min(440px,100%);background:var(--card);border-left:1px solid var(--bd);padding:16px;overflow:auto;transform:translateX(100%);transition:.2s;z-index:5}
+#detail.open{transform:none}.ev{font-size:13px;padding:6px 0;border-bottom:1px solid var(--bd)}.mut{color:var(--mut)}
+</style></head><body>
+<div id="login" class="card"><h2>MedAlert Owner Login</h2><input id="pw" type="password" placeholder="Admin password"><input id="inv" placeholder="Invite code (only for a new phone)" style="display:none"><button onclick="login()">Login</button><p id="err" style="color:var(--bad)"></p></div>
+<div id="app" style="display:none">
+<header><h1>MedAlert – Owner Dashboard</h1><div><button class="ghost" id="inst" style="display:none" onclick="installApp()">Install app</button> <button class="ghost" onclick="load()">Refresh</button> <button class="ghost" onclick="logout()">Logout</button></div></header>
+<main>
+<div class="grid" id="kpis"></div>
+<h2>New installs – last 30 days</h2><div class="card"><svg id="chart" viewBox="0 0 600 140" width="100%"></svg></div>
+<h2>Dose activity (all users)</h2><div class="grid" id="doses"></div>
+<h2>All users who installed the app</h2>
+<div class="card tw"><table><thead><tr><th>User</th><th>Contact</th><th>Device</th><th>Android</th><th>Source</th><th>Installed</th><th>Last active</th><th>Medicines</th><th>Taken</th><th>Skipped</th><th>Missed</th></tr></thead><tbody id="rows"></tbody></table></div>
+<h2>Registered phones</h2><div class="card"><div id="devs"></div><p><button onclick="addPhone()">Add another phone</button> <span id="invout"></span></p></div></main></div>
+<aside id="detail"><button onclick="closeD()">Close</button><div id="dbody"></div></aside>
+<script>
+let TOKEN=sessionStorage.getItem('t')||'';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=d=>d?new Date(d).toLocaleString():'-';
+async function api(p,o={}){const r=await fetch(p,{...o,headers:{'Content-Type':'application/json',Authorization:'Bearer '+TOKEN}});if(r.status===401){logout();throw 0}return r.json()}
+async function login(){$('err').textContent='';try{
+ const ua=navigator.userAgent,m=ua.match(/Android\s[\d.]+;\s([^)]+?)(?:\sBuild|\))/);
+ const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('pw').value,deviceToken:localStorage.getItem('ma_dev')||'',inviteCode:$('inv').value,deviceName:m?m[1]:'Browser'})});
+ const j=await r.json();
+ if(j.token){if(j.deviceToken)localStorage.setItem('ma_dev',j.deviceToken);TOKEN=j.token;sessionStorage.setItem('t',TOKEN);start()}
+ else if(j.error==='device_not_registered'){$('inv').style.display='block';$('err').textContent='This phone is not registered. Open the owner app on your registered phone > Devices > Add another phone, then enter the invite code here.'}
+ else $('err').textContent=r.status===429?'Too many tries, wait 10 minutes':'Wrong password (check the password you set in ADMIN_PASSWORD)'
+}catch(e){$('err').textContent='Cannot reach server. Open http://localhost:3000/admin (not the HTML file) and keep node server.js running.'}}
+function logout(){sessionStorage.removeItem('t');TOKEN='';$('app').style.display='none';$('login').style.display='block'}
+function start(){$('login').style.display='none';$('app').style.display='block';load()}
+async function load(){
+ const s=await api('/api/admin/summary'),u=await api('/api/admin/users');loadDevs();
+ const k=[['Total installs',s.totalInstalls],['New today',s.newToday],['Active today',s.activeToday],['Active (7 days)',s.active7d],['Medicines added',s.totalMedicines],['Adherence',s.adherence==null?'-':s.adherence+'%'],['APK installs',s.sources.apk||0],['Play Store installs',s.sources.playstore||0]];
+ $('kpis').innerHTML=k.map(x=>`<div class="card kpi"><b>${esc(x[1])}</b><span>${x[0]}</span></div>`).join('');
+ $('doses').innerHTML=[['Taken',s.doses.dose_taken],['Skipped',s.doses.dose_skipped],['Missed',s.doses.dose_missed]].map(x=>`<div class="card kpi"><b>${x[1]}</b><span>${x[0]}</span></div>`).join('');
+ const days=Object.entries(s.installsPerDay),mx=Math.max(1,...days.map(d=>d[1])),w=600/days.length;
+ $('chart').innerHTML=days.map((d,i)=>{const h=d[1]/mx*100;return `<rect x="${i*w+2}" y="${120-h}" width="${w-4}" height="${h}" rx="3" fill="#1f6feb"><title>${d[0]}: ${d[1]}</title></rect>`}).join('')+`<text x="0" y="136" font-size="10" fill="#888">${days[0][0]}</text><text x="600" y="136" font-size="10" fill="#888" text-anchor="end">${days[days.length-1][0]}</text>`;
+ $('rows').innerHTML=u.map(x=>`<tr class="row" onclick="openU('${esc(x.id)}')"><td>${esc(x.name||'Anonymous')} <span class="mut">${esc(x.id.slice(0,6))}</span></td><td>${esc(x.contact||'-')}</td><td>${esc(x.device||'-')}</td><td>${esc(x.androidVersion||'-')}</td><td><span class="pill">${esc(x.source)}</span></td><td>${fmt(x.installedAt)}</td><td>${fmt(x.lastSeen)}</td><td>${x.counts.medicines_active||0}</td><td>${x.counts.dose_taken||0}</td><td>${x.counts.dose_skipped||0}</td><td>${x.counts.dose_missed||0}</td></tr>`).join('')||'<tr><td colspan="11" class="mut">No installs yet.</td></tr>';
+}
+async function loadDevs(){const d=await api('/api/admin/devices');$('devs').innerHTML=d.map(x=>`<div class="ev"><b>${esc(x.name)}</b> <span class="mut">added ${fmt(x.addedAt)} · last login ${fmt(x.lastUsed)}</span> <button class="red" style="padding:3px 9px;float:right" onclick="rmDev('${esc(x.id)}')">Remove</button></div>`).join('')}
+async function addPhone(){const r=await api('/api/admin/invite',{method:'POST'});$('invout').innerHTML='Invite code: <b>'+esc(r.code)+'</b> (valid '+r.expiresInMinutes+' min, one use)'}
+async function rmDev(id){if(confirm('Remove this phone? It will not be able to log in again.')){await api('/api/admin/devices/'+id,{method:'DELETE'});loadDevs()}}
+async function openU(id){const r=await api('/api/admin/users/'+id),u=r.user;
+ $('dbody').innerHTML=`<h2>${esc(u.name||'Anonymous user')}</h2><p class="mut">${esc(u.contact||'No contact given')}<br>${esc(u.device||'')} · Android ${esc(u.androidVersion||'?')} · app ${esc(u.appVersion||'?')}<br>Installed ${fmt(u.installedAt)} · consent ${fmt(u.consentAt)}</p><h2>Activity timeline</h2>`+(r.events.map(e=>`<div class="ev"><b>${esc(e.type.replace(/_/g,' '))}</b> <span class="mut">${fmt(e.at)}</span></div>`).join('')||'<p class="mut">No activity yet.</p>')+`<p><button class="red" onclick="del('${esc(u.id)}')">Delete this user's data</button></p>`;
+ $('detail').classList.add('open')}
+function closeD(){$('detail').classList.remove('open')}
+async function del(id){if(confirm('Permanently delete this user and all their data?')){await api('/api/admin/users/'+id,{method:'DELETE'});closeD();load()}}
+$('pw').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
+let DP=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();DP=e;$('inst').style.display='inline-block'});
+function installApp(){if(DP){DP.prompt();DP=null;$('inst').style.display='none'}}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
+setInterval(()=>{if(TOKEN&&document.visibilityState==='visible')load().catch(()=>{})},30000);
+if(TOKEN)start();
+</script></body></html>
